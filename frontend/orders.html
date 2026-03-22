@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ShopGrid Commerce | Orders</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header>
+    <div class="topbar">
+      <a class="brand" href="/shop.html">Shop<b>Grid</b> Commerce</a>
+      <div class="nav-links">
+        <a href="/shop.html" class="btn soft">Shop</a>
+        <a href="/cart.html" class="btn soft">Cart</a>
+        <button id="refresh-btn" class="btn soft" type="button">Refresh</button>
+        <button class="btn soft" type="button" data-theme-toggle>Dark Theme</button>
+        <button id="logout-btn" class="btn dark" type="button">Logout</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="hero">
+      <h1>Order Progress</h1>
+      <p>Live status from backend scheduler: Pending, Running, Completed, Failed.</p>
+    </section>
+
+    <section class="panel" style="margin-top:12px;">
+      <h3>Your Requests</h3>
+      <div id="orders" class="grid"></div>
+    </section>
+  </main>
+
+  <script src="/app.js"></script>
+  <script>
+    (function () {
+      const user = Shop.requireUserPage();
+      Shop.blockAdminFromUserPages();
+      if (!user) return;
+
+      const ordersEl = document.getElementById("orders");
+      const refreshBtn = document.getElementById("refresh-btn");
+      const logoutBtn = document.getElementById("logout-btn");
+      let pollTimer = null;
+
+      function statusClass(status) {
+        return "s-" + String(status || "Pending");
+      }
+
+      function renderOrders(data) {
+        if (!Array.isArray(data) || !data.length) {
+          ordersEl.innerHTML = `<div class="empty">No orders yet. <a href="/shop.html">Start shopping</a>.</div>`;
+          return;
+        }
+
+        ordersEl.innerHTML = data.map((o) => {
+          const progress = Shop.orderProgress(o.status);
+          return `
+            <article class="panel" style="padding:12px;">
+              <div class="row" style="justify-content:space-between;flex-wrap:wrap;">
+                <div>
+                  <div style="font-family:'Space Grotesk';font-size:1.02rem;">${o.product_name || "Product"}</div>
+                  <div class="note">Order ID: ${o.id} | Qty: ${o.quantity} | Priority: ${o.priority}</div>
+                </div>
+                <span class="status ${statusClass(o.status)}">${o.status}</span>
+              </div>
+              <div style="margin-top:8px;" class="progress"><span style="width:${progress}%;"></span></div>
+              <div class="row" style="justify-content:space-between;margin-top:6px;font-size:0.82rem;color:#5f6b7d;">
+                <span>Created: ${new Date(o.created_at).toLocaleString()}</span>
+                <span>Updated: ${new Date(o.updated_at).toLocaleString()}</span>
+              </div>
+              ${o.error_message ? `<p style="margin:7px 0 0;color:#991b1b;font-size:0.82rem;">${o.error_message}</p>` : ""}
+            </article>
+          `;
+        }).join("");
+      }
+
+      async function refresh() {
+        try {
+          const orders = await Shop.fetchOrdersForCurrentUser();
+          orders.sort(function (a, b) {
+            return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+          });
+          renderOrders(orders);
+        } catch (err) {
+          ordersEl.innerHTML = `<div class="empty">${err.message || "Unable to fetch orders"}</div>`;
+        }
+      }
+
+      refreshBtn.addEventListener("click", refresh);
+      logoutBtn.addEventListener("click", function () {
+        if (pollTimer) clearInterval(pollTimer);
+        Shop.logoutAll();
+        window.location.href = "/?signed_out=1";
+      });
+
+      refresh();
+      pollTimer = setInterval(refresh, 3500);
+    })();
+  </script>
+</body>
+</html>

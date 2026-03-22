@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ShopGrid Commerce | Cart</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header>
+    <div class="topbar">
+      <a class="brand" href="/shop.html">Shop<b>Grid</b> Commerce</a>
+      <div class="nav-links">
+        <a href="/shop.html" class="btn soft">Shop</a>
+        <a href="/orders.html" class="btn soft">Orders</a>
+        <button class="btn soft" type="button" data-theme-toggle>Dark Theme</button>
+        <button id="logout-btn" class="btn dark" type="button">Logout</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container two-col">
+    <section class="panel">
+      <h3>Cart Items</h3>
+      <div id="cart-wrap" class="table-wrap"></div>
+    </section>
+
+    <aside class="panel">
+      <h3>Checkout Summary</h3>
+      <label>
+        Coupon Code
+        <input id="coupon" class="ctrl" type="text" placeholder="SAVE10 / SAVE20 / FREESHIP" />
+      </label>
+      <label style="display:block;margin-top:8px;">
+        Processing Priority
+        <select id="priority" class="ctrl">
+          <option value="1">1 - Highest</option>
+          <option value="2">2 - High</option>
+          <option value="3" selected>3 - Normal</option>
+          <option value="4">4 - Low</option>
+          <option value="5">5 - Lowest</option>
+        </select>
+      </label>
+
+      <div id="summary" style="margin-top:10px;"></div>
+      <div class="row" style="margin-top:10px;">
+        <button id="apply-coupon" class="btn soft">Apply Coupon</button>
+        <button id="checkout" class="btn primary">Place Order</button>
+      </div>
+      <p class="note" id="msg" style="margin-top:8px;">Orders created here are submitted to backend scheduler APIs.</p>
+    </aside>
+  </main>
+
+  <script src="/app.js"></script>
+  <script>
+    (function () {
+      const user = Shop.requireUserPage();
+      Shop.blockAdminFromUserPages();
+      if (!user) return;
+
+      const cartWrap = document.getElementById("cart-wrap");
+      const summaryEl = document.getElementById("summary");
+      const couponEl = document.getElementById("coupon");
+      const priorityEl = document.getElementById("priority");
+      const msgEl = document.getElementById("msg");
+      const applyBtn = document.getElementById("apply-coupon");
+      const checkoutBtn = document.getElementById("checkout");
+      const logoutBtn = document.getElementById("logout-btn");
+
+      let invoice = null;
+
+      function message(text, isError) {
+        msgEl.textContent = text;
+        msgEl.style.color = isError ? "#b91c1c" : "#5f6b7d";
+      }
+
+      function renderSummary() {
+        invoice = Shop.computeInvoice(couponEl.value);
+        summaryEl.innerHTML = `
+          <div class="grid" style="gap:6px;font-size:0.93rem;">
+            <div class="row" style="justify-content:space-between;"><span>Subtotal</span><b>${Shop.toCurrency(invoice.subtotal)}</b></div>
+            <div class="row" style="justify-content:space-between;"><span>Discount</span><b>-${Shop.toCurrency(invoice.discount)}</b></div>
+            <div class="row" style="justify-content:space-between;"><span>Tax (8%)</span><b>${Shop.toCurrency(invoice.tax)}</b></div>
+            <div class="row" style="justify-content:space-between;"><span>Shipping</span><b>${Shop.toCurrency(invoice.shipping)}</b></div>
+            <hr style="width:100%;border:none;border-top:1px solid #ddd5c8;">
+            <div class="row" style="justify-content:space-between;"><span>Total</span><b style="font-family:'Space Grotesk';font-size:1.06rem;">${Shop.toCurrency(invoice.total)}</b></div>
+          </div>
+        `;
+      }
+
+      function renderCart() {
+        const cart = Shop.getCart();
+        const products = Shop.getCachedProducts();
+
+        if (!cart.length) {
+          cartWrap.innerHTML = `<div class="empty">Cart is empty. <a href="/shop.html">Browse products</a>.</div>`;
+          renderSummary();
+          return;
+        }
+
+        const rows = cart.map((line) => {
+          const product = products.find((p) => p.id === Number(line.productId));
+          if (!product) return "";
+          const qty = Number(line.qty || 1);
+          return `
+            <tr>
+              <td>${product.title}</td>
+              <td>${Shop.toCurrency(product.price)}</td>
+              <td><input type="number" min="1" class="qty edit-qty" data-id="${product.id}" value="${qty}"></td>
+              <td>${Shop.toCurrency(product.price * qty)}</td>
+              <td><button class="btn soft remove" data-id="${product.id}">Remove</button></td>
+            </tr>
+          `;
+        }).join("");
+
+        cartWrap.innerHTML = `
+          <table>
+            <thead>
+              <tr><th>Item</th><th>Price</th><th>Qty</th><th>Total</th><th>Action</th></tr>
+            </thead>
+            <tbody>${rows}</tbody>
+          </table>
+        `;
+
+        cartWrap.querySelectorAll(".edit-qty").forEach((input) => {
+          input.addEventListener("change", function () {
+            Shop.updateCartQty(Number(input.dataset.id), Number(input.value || 1));
+            renderCart();
+          });
+        });
+
+        cartWrap.querySelectorAll(".remove").forEach((btn) => {
+          btn.addEventListener("click", function () {
+            Shop.removeCartItem(Number(btn.dataset.id));
+            renderCart();
+          });
+        });
+
+        renderSummary();
+      }
+
+      applyBtn.addEventListener("click", function () {
+        renderSummary();
+        if ((invoice.couponCode || "") && invoice.discount === 0 && invoice.shipping > 0) {
+          message("Coupon not recognized. Try SAVE10, SAVE20 or FREESHIP.", true);
+          return;
+        }
+        message("Coupon applied to invoice.", false);
+      });
+
+      checkoutBtn.addEventListener("click", async function () {
+        try {
+          checkoutBtn.disabled = true;
+          const result = await Shop.placeOrderFromCart(Number(priorityEl.value), couponEl.value);
+          message("Checkout successful. Created " + result.created + " backend request(s). Redirecting to orders...", false);
+          setTimeout(function () { window.location.href = "/orders.html"; }, 700);
+        } catch (err) {
+          message(err.message || "Checkout failed", true);
+        } finally {
+          checkoutBtn.disabled = false;
+        }
+      });
+
+      logoutBtn.addEventListener("click", function () {
+        Shop.logoutAll();
+        window.location.href = "/?signed_out=1";
+      });
+
+      Shop.fetchProducts()
+        .then(renderCart)
+        .catch(function (err) {
+          cartWrap.innerHTML = `<div class="empty">${err.message || "Unable to load cart"}</div>`;
+        });
+    })();
+  </script>
+</body>
+</html>

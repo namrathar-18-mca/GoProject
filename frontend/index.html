@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ShopGrid Commerce | Sign In</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header>
+    <div class="topbar">
+      <div class="brand">Shop<b>Grid</b> Commerce</div>
+      <div class="nav-links">
+        <a href="/" class="btn soft">Login</a>
+        <a href="/shop.html" class="btn soft">Shop</a>
+        <button class="btn soft" type="button" data-theme-toggle>Dark Theme</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="hero">
+      <h1>One login gate, two experiences</h1>
+      <p>Use admin credentials to open the backend control center. All other registered users are routed to customer storefront pages.</p>
+    </section>
+
+    <section class="panel auth-card">
+      <div class="auth-tabs">
+        <button class="auth-tab active" data-tab="login">Login</button>
+        <button class="auth-tab" data-tab="signup">Sign Up</button>
+      </div>
+
+      <form id="login-form" class="grid" autocomplete="off">
+        <label>
+          Email
+          <input class="ctrl" type="email" name="email" autocomplete="off" required />
+        </label>
+        <label>
+          Password
+          <input class="ctrl" type="password" name="password" autocomplete="off" required />
+        </label>
+        <button class="btn primary" type="submit">Login</button>
+      </form>
+
+      <form id="signup-form" class="grid hidden" autocomplete="off">
+        <label>
+          Full Name
+          <input class="ctrl" type="text" name="name" autocomplete="off" required />
+        </label>
+        <label>
+          Email
+          <input class="ctrl" type="email" name="email" autocomplete="off" required />
+        </label>
+        <label>
+          Password
+          <input class="ctrl" type="password" name="password" autocomplete="new-password" minlength="4" required />
+        </label>
+        <button class="btn success" type="submit">Create Account</button>
+      </form>
+
+      <p class="note" id="auth-msg">Use one login form for both customer and backend access.</p>
+    </section>
+  </main>
+
+  <script src="/app.js"></script>
+  <script>
+    (function () {
+      const loginForm = document.getElementById("login-form");
+      const signupForm = document.getElementById("signup-form");
+      const tabs = Array.from(document.querySelectorAll(".auth-tab"));
+      const msg = document.getElementById("auth-msg");
+
+      const currentUser = Shop.getCurrentUser();
+      if (currentUser) {
+        window.location.href = "/shop.html";
+      }
+      if (Shop.hasAdminSession() && !currentUser) {
+        window.location.href = "/admin";
+      }
+
+      function setMessage(text, isError) {
+        msg.textContent = text;
+        msg.style.color = isError ? "#b91c1c" : "#5f6b7d";
+      }
+
+      function clearAuthInputs() {
+        const inputs = []
+          .concat(Array.from(loginForm.querySelectorAll("input")))
+          .concat(Array.from(signupForm.querySelectorAll("input")));
+
+        inputs.forEach((input) => {
+          input.value = "";
+          input.defaultValue = "";
+          input.setAttribute("value", "");
+        });
+
+        loginForm.reset();
+        signupForm.reset();
+      }
+
+      // Always clear stale field values on entry to auth page.
+      clearAuthInputs();
+      window.addEventListener("pageshow", function () {
+        clearAuthInputs();
+      });
+
+      const signedOut = new URLSearchParams(window.location.search).get("signed_out") === "1";
+      if (signedOut) {
+        clearAuthInputs();
+        setMessage("Signed out successfully.", false);
+        window.history.replaceState({}, document.title, "/");
+      }
+
+      function switchTab(tab) {
+        tabs.forEach((btn) => btn.classList.toggle("active", btn.dataset.tab === tab));
+        loginForm.classList.toggle("hidden", tab !== "login");
+        signupForm.classList.toggle("hidden", tab !== "signup");
+        setMessage("Use one login form for both customer and backend access.", false);
+      }
+
+      tabs.forEach((btn) => btn.addEventListener("click", () => switchTab(btn.dataset.tab)));
+
+      loginForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const fd = new FormData(loginForm);
+        const email = String(fd.get("email") || "");
+        const password = String(fd.get("password") || "");
+
+        try {
+          const result = await Shop.login(email, password);
+          if (result.role === "admin") {
+            setMessage("Admin login successful. Opening backend...", false);
+            window.location.href = "/admin";
+            return;
+          }
+          setMessage("Login successful. Opening storefront...", false);
+          window.location.href = "/shop.html";
+        } catch (err) {
+          setMessage(err.message || "Login failed", true);
+        }
+      });
+
+      signupForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const fd = new FormData(signupForm);
+        const name = String(fd.get("name") || "");
+        const email = String(fd.get("email") || "");
+        const password = String(fd.get("password") || "");
+
+        try {
+          await Shop.signup(name, email, password);
+          setMessage("Account created. Redirecting to storefront...", false);
+          window.location.href = "/shop.html";
+        } catch (err) {
+          setMessage(err.message || "Sign up failed", true);
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

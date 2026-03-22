@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ShopGrid Commerce | Shop</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header>
+    <div class="topbar">
+      <a class="brand" href="/shop.html">Shop<b>Grid</b> Commerce</a>
+      <div class="nav-links">
+        <a href="/shop.html" class="btn soft">Shop</a>
+        <a href="/cart.html" class="btn soft">Cart (<span id="cart-count">0</span>)</a>
+        <a href="/orders.html" class="btn soft">Orders</a>
+        <button class="btn soft" type="button" data-theme-toggle>Dark Theme</button>
+        <button id="logout-btn" class="btn dark" type="button">Logout</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="hero">
+      <h1>Catalog Explorer</h1>
+      <p>Practical e-commerce flow with search, filters, product pages, cart and checkout connected to your backend scheduler.</p>
+    </section>
+
+    <section class="panel" style="margin-top:12px;">
+      <div class="filters">
+        <input id="search" class="ctrl" type="text" placeholder="Search by title, brand or category" />
+        <select id="category" class="ctrl"></select>
+        <select id="sort" class="ctrl">
+          <option value="popular">Sort: Popular</option>
+          <option value="price-asc">Price Low to High</option>
+          <option value="price-desc">Price High to Low</option>
+          <option value="rating-desc">Top Rated</option>
+        </select>
+        <select id="rating" class="ctrl">
+          <option value="0">All Ratings</option>
+          <option value="4.5">4.5+</option>
+          <option value="4">4.0+</option>
+          <option value="3">3.0+</option>
+        </select>
+      </div>
+      <div class="chips" id="quick-cats"></div>
+    </section>
+
+    <section style="margin-top:12px;">
+      <div id="products" class="grid product-grid"></div>
+      <div id="pager" class="pagination"></div>
+    </section>
+  </main>
+
+  <script src="/app.js"></script>
+  <script>
+    (function () {
+      const user = Shop.requireUserPage();
+      Shop.blockAdminFromUserPages();
+      if (!user) return;
+
+      const searchEl = document.getElementById("search");
+      const categoryEl = document.getElementById("category");
+      const sortEl = document.getElementById("sort");
+      const ratingEl = document.getElementById("rating");
+      const productsEl = document.getElementById("products");
+      const pagerEl = document.getElementById("pager");
+      const quickCatsEl = document.getElementById("quick-cats");
+      const cartCountEl = document.getElementById("cart-count");
+      const logoutBtn = document.getElementById("logout-btn");
+
+      const state = {
+        search: "",
+        category: "all",
+        sort: "popular",
+        minRating: 0,
+        page: 1,
+        pageSize: 12
+      };
+
+      function updateCartCount() {
+        cartCountEl.textContent = String(Shop.cartCount());
+      }
+
+      function score(p) {
+        return (Number(p.rating || 0) * 20) + Math.max(0, 40 - Number(p.price || 0) / 5);
+      }
+
+      function applyFilters() {
+        const raw = Shop.getCachedProducts().slice();
+        let list = raw.filter((p) => {
+          const q = state.search;
+          const okSearch = !q || [p.title, p.brand, p.category].join(" ").toLowerCase().includes(q);
+          const okCat = state.category === "all" || p.category === state.category;
+          const okRate = Number(p.rating || 0) >= state.minRating;
+          return okSearch && okCat && okRate;
+        });
+
+        if (state.sort === "price-asc") list.sort((a, b) => a.price - b.price);
+        else if (state.sort === "price-desc") list.sort((a, b) => b.price - a.price);
+        else if (state.sort === "rating-desc") list.sort((a, b) => b.rating - a.rating);
+        else list.sort((a, b) => score(b) - score(a));
+
+        return list;
+      }
+
+      function render() {
+        const filtered = applyFilters();
+        const totalPages = Math.max(1, Math.ceil(filtered.length / state.pageSize));
+        if (state.page > totalPages) state.page = totalPages;
+
+        const start = (state.page - 1) * state.pageSize;
+        const pageItems = filtered.slice(start, start + state.pageSize);
+
+        productsEl.innerHTML = pageItems.length ? pageItems.map((p) => {
+          return `
+            <article class="product-card">
+              <div class="product-img"><img src="${p.thumbnail}" alt="${p.title}" loading="lazy"></div>
+              <div class="product-body">
+                <span class="badge">${p.category}</span>
+                <div class="title">${p.title}</div>
+                <div class="meta"><span>${p.brand}</span><span>${Number(p.rating).toFixed(1)}★</span></div>
+                <div class="price">${Shop.toCurrency(p.price)}</div>
+                <div class="row">
+                  <a class="btn soft" href="/product.html?id=${p.id}">Details</a>
+                  <button class="btn primary add-cart" data-id="${p.id}">Add to Cart</button>
+                </div>
+              </div>
+            </article>
+          `;
+        }).join("") : `<div class="empty">No products match your filters.</div>`;
+
+        pagerEl.innerHTML = "";
+        for (let i = 1; i <= totalPages; i += 1) {
+          const b = document.createElement("button");
+          b.className = "page-btn" + (i === state.page ? " active" : "");
+          b.textContent = String(i);
+          b.addEventListener("click", function () {
+            state.page = i;
+            render();
+          });
+          pagerEl.appendChild(b);
+        }
+
+        document.querySelectorAll(".add-cart").forEach((btn) => {
+          btn.addEventListener("click", function () {
+            Shop.addToCart(Number(btn.dataset.id), 1);
+            updateCartCount();
+            btn.textContent = "Added";
+            setTimeout(function () { btn.textContent = "Add to Cart"; }, 700);
+          });
+        });
+      }
+
+      function bindFilters() {
+        searchEl.addEventListener("input", function () {
+          state.search = searchEl.value.trim().toLowerCase();
+          state.page = 1;
+          render();
+        });
+
+        categoryEl.addEventListener("change", function () {
+          state.category = categoryEl.value;
+          state.page = 1;
+          render();
+          quickCatsEl.querySelectorAll(".chip").forEach((c) => c.classList.toggle("active", c.dataset.cat === state.category));
+        });
+
+        sortEl.addEventListener("change", function () {
+          state.sort = sortEl.value;
+          render();
+        });
+
+        ratingEl.addEventListener("change", function () {
+          state.minRating = Number(ratingEl.value || 0);
+          state.page = 1;
+          render();
+        });
+      }
+
+      function initCategories() {
+        const categories = Shop.getCategories();
+        categoryEl.innerHTML = `<option value="all">All Categories</option>` + categories.map((c) => `<option value="${c}">${c}</option>`).join("");
+        quickCatsEl.innerHTML = ["all"].concat(categories.slice(0, 8)).map((c) => {
+          const label = c === "all" ? "All" : c;
+          const active = c === state.category ? "active" : "";
+          return `<button class="chip ${active}" data-cat="${c}" type="button">${label}</button>`;
+        }).join("");
+
+        quickCatsEl.querySelectorAll(".chip").forEach((chip) => {
+          chip.addEventListener("click", function () {
+            state.category = chip.dataset.cat;
+            categoryEl.value = state.category;
+            quickCatsEl.querySelectorAll(".chip").forEach((c) => c.classList.remove("active"));
+            chip.classList.add("active");
+            state.page = 1;
+            render();
+          });
+        });
+      }
+
+      logoutBtn.addEventListener("click", function () {
+        Shop.logoutAll();
+        window.location.href = "/?signed_out=1";
+      });
+
+      updateCartCount();
+      bindFilters();
+
+      Shop.fetchProducts()
+        .then(function () {
+          initCategories();
+          render();
+        })
+        .catch(function (err) {
+          productsEl.innerHTML = `<div class="empty">${err.message || "Failed to load products"}</div>`;
+        });
+    })();
+  </script>
+</body>
+</html>

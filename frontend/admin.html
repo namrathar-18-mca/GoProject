@@ -1,0 +1,405 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ShopGrid | Backend Console</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header>
+    <div class="topbar">
+      <a class="brand" href="/admin">Backend <b>Console</b></a>
+      <div class="nav-links">
+        <span class="pill" id="admin-email">admin</span>
+        <button class="btn soft" type="button" data-theme-toggle>Dark Theme</button>
+        <button class="btn soft" type="button" id="refresh">Refresh</button>
+        <button class="btn dark" type="button" id="logout">Logout</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="hero">
+      <h1>Operational Intelligence Center</h1>
+      <p>Advanced analytics, reprioritization, worker orchestration, and queue health in one control room.</p>
+    </section>
+
+    <section class="panel" style="margin-top:12px;">
+      <div class="row" style="justify-content:space-between;flex-wrap:wrap;">
+        <h3 style="margin:0;">Queue Controls</h3>
+        <div class="row">
+          <label class="note">Analytics Window (min)</label>
+          <input id="window-minutes" class="ctrl" type="number" min="5" max="180" value="45" style="width:100px;" />
+          <button id="pause" class="btn soft" type="button">Pause Queue</button>
+          <button id="resume" class="btn success" type="button">Resume Queue</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="kpis" class="kpi-grid" style="margin-top:12px;"></section>
+
+    <section class="split-grid" style="margin-top:12px;">
+      <article class="panel">
+        <h3>Status Distribution</h3>
+        <div id="status-bars" class="bars"></div>
+      </article>
+      <article class="panel">
+        <h3>Priority Distribution</h3>
+        <div id="priority-bars" class="bars"></div>
+      </article>
+    </section>
+
+    <section class="split-grid" style="margin-top:12px;">
+      <article class="panel">
+        <h3>Worker Performance</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Worker</th><th>Status</th><th>Handled</th><th>Success %</th><th>Avg Exec (s)</th><th>Utilization</th>
+              </tr>
+            </thead>
+            <tbody id="worker-rows"></tbody>
+          </table>
+        </div>
+      </article>
+      <article class="panel">
+        <h3>Live Insights</h3>
+        <div id="insights" class="line-list"></div>
+        <h3 style="margin-top:14px;">Top Customers</h3>
+        <div id="top-customers" class="line-list"></div>
+        <h3 style="margin-top:14px;">Top Products</h3>
+        <div id="top-products" class="line-list"></div>
+      </article>
+    </section>
+
+    <section class="panel" style="margin-top:12px;">
+      <h3>Timeline (per minute)</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Minute</th><th>Submitted</th><th>Completed</th><th>Failed</th></tr>
+          </thead>
+          <tbody id="timeline-rows"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel" style="margin-top:12px;">
+      <h3>Activity Logs</h3>
+      <div id="activity-logs" class="line-list"></div>
+    </section>
+
+    <section class="panel" style="margin-top:12px;">
+      <h3>Incoming Requests</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Request</th><th>Customer</th><th>Status</th><th>Routing</th><th>Priority</th><th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="task-rows"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <script src="/app.js"></script>
+  <script>
+    (function () {
+      const token = localStorage.getItem("adminAuthToken");
+      if (!token) {
+        window.location.href = "/";
+        return;
+      }
+
+      const adminEmail = localStorage.getItem("adminEmail") || "admin";
+      document.getElementById("admin-email").textContent = adminEmail;
+
+      const kpisEl = document.getElementById("kpis");
+      const statusBarsEl = document.getElementById("status-bars");
+      const priorityBarsEl = document.getElementById("priority-bars");
+      const workerRowsEl = document.getElementById("worker-rows");
+      const insightsEl = document.getElementById("insights");
+      const customersEl = document.getElementById("top-customers");
+      const productsEl = document.getElementById("top-products");
+      const timelineRowsEl = document.getElementById("timeline-rows");
+      const activityLogsEl = document.getElementById("activity-logs");
+      const taskRowsEl = document.getElementById("task-rows");
+      const windowEl = document.getElementById("window-minutes");
+
+      let workers = [];
+      let poll = null;
+
+      function esc(v) {
+        return String(v || "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/\"/g, "&quot;");
+      }
+
+      function api(path, opts) {
+        const merged = opts || {};
+        const headers = Object.assign({}, merged.headers || {}, {
+          Authorization: "Bearer " + token
+        });
+        return fetch(path, Object.assign({}, merged, { headers: headers }));
+      }
+
+      function logout() {
+        if (poll) clearInterval(poll);
+        Shop.logoutAll();
+        window.location.href = "/?signed_out=1";
+      }
+
+      function barRows(items, valueSelector) {
+        const max = Math.max(1, ...items.map((it) => valueSelector(it)));
+        return items.map((it) => {
+          const value = valueSelector(it);
+          const width = Math.max(3, Math.round((value / max) * 100));
+          const label = esc(it.status || it.priority_name || it.label || "item");
+          return '<div class="bar-row"><span class="note">' + label + '</span><span class="bar-track"><span class="bar-fill" style="width:' + width + '%"></span></span><b>' + value + '</b></div>';
+        }).join("");
+      }
+
+      function renderKpis(analytics) {
+        const t = analytics.totals || {};
+        const cards = [
+          ["Submitted", t.total_submitted || 0],
+          ["Pending", t.total_pending || 0],
+          ["Running", t.total_running || 0],
+          ["Completed", t.total_completed || 0],
+          ["Failed", t.total_failed || 0],
+          ["Retry Rate", (analytics.retry_rate || 0).toFixed(2) + "%"],
+          ["Success Rate", (analytics.success_rate || 0).toFixed(2) + "%"],
+          ["Queue Wait", (analytics.avg_queue_wait_seconds || 0).toFixed(2) + "s"],
+          ["P95 Exec", (analytics.p95_execution_seconds || 0).toFixed(2) + "s"],
+          ["Backlog", (analytics.backlog_pressure || 0).toFixed(2)],
+          ["Oldest Pending", (analytics.oldest_pending_age_seconds || 0).toFixed(1) + "s"],
+          ["Mode", t.paused ? "PAUSED" : "RUNNING"]
+        ];
+
+        kpisEl.innerHTML = cards.map(function (row) {
+          return '<article class="kpi-card"><div class="kpi-label">' + row[0] + '</div><div class="kpi-value">' + row[1] + '</div></article>';
+        }).join("");
+      }
+
+      function renderAnalytics(analytics) {
+        renderKpis(analytics);
+        statusBarsEl.innerHTML = barRows(analytics.status_distribution || [], function (it) { return Number(it.count || 0); });
+        priorityBarsEl.innerHTML = barRows(analytics.priority_distribution || [], function (it) { return Number(it.count || 0); });
+
+        workerRowsEl.innerHTML = (analytics.worker_performance || []).map(function (w) {
+          return '<tr>' +
+            '<td>Worker ' + w.worker_id + '</td>' +
+            '<td><span class="pill">' + esc(w.status) + '</span></td>' +
+            '<td>' + Number(w.handled || 0) + '</td>' +
+            '<td>' + Number(w.success_rate || 0).toFixed(2) + '%</td>' +
+            '<td>' + Number(w.avg_execution_seconds || 0).toFixed(2) + '</td>' +
+            '<td>' + Number(w.utilization_score || 0).toFixed(2) + '%</td>' +
+          '</tr>';
+        }).join("") || '<tr><td colspan="6">No worker metrics yet.</td></tr>';
+
+        customersEl.innerHTML = (analytics.top_customers || []).map(function (c) {
+          return '<div class="line-item"><b>' + esc(c.label) + '</b> - ' + Number(c.count || 0) + ' orders</div>';
+        }).join("") || '<div class="line-item">No customer distribution yet.</div>';
+
+        productsEl.innerHTML = (analytics.top_products || []).map(function (p) {
+          return '<div class="line-item"><b>' + esc(p.label) + '</b> - ' + Number(p.count || 0) + ' requests</div>';
+        }).join("") || '<div class="line-item">No product distribution yet.</div>';
+
+        const timeline = (analytics.timeline || []).slice(-12).reverse();
+        timelineRowsEl.innerHTML = timeline.map(function (row) {
+          return '<tr><td>' + new Date(row.minute).toLocaleTimeString() + '</td><td>' + Number(row.submitted || 0) + '</td><td>' + Number(row.completed || 0) + '</td><td>' + Number(row.failed || 0) + '</td></tr>';
+        }).join("") || '<tr><td colspan="4">No recent timeline data.</td></tr>';
+      }
+
+      function statusClass(status) {
+        return 's-' + String(status || 'Pending');
+      }
+
+      function workerSelect(taskId, current) {
+        return '<select class="ctrl" id="assign-' + taskId + '" style="width:130px;">' +
+          workers.map(function (w) {
+            const selected = Number(current) === Number(w.id) ? 'selected' : '';
+            return '<option value="' + w.id + '" ' + selected + '>Worker ' + w.id + ' (' + esc(w.status) + ')</option>';
+          }).join('') +
+        '</select>';
+      }
+
+      function prioritySelect(taskId, current) {
+        return '<select class="ctrl" id="prio-' + taskId + '" style="width:110px;">' +
+          [1,2,3,4].map(function (p) {
+            const selected = Number(current) === p ? 'selected' : '';
+            return '<option value="' + p + '" ' + selected + '>' + p + '</option>';
+          }).join('') +
+        '</select>';
+      }
+
+      function renderWorkers(workersList) {
+        workers = workersList || [];
+      }
+
+      function renderRequests(tasks) {
+        if (!tasks || !tasks.length) {
+          taskRowsEl.innerHTML = '<tr><td colspan="6">No requests yet.</td></tr>';
+          return;
+        }
+
+        taskRowsEl.innerHTML = tasks.map(function (t) {
+          const pending = t.status === 'Pending';
+          const assign = pending ? workerSelect(t.id, t.preferred_worker_id) : '<span class="pill">Locked</span>';
+          const reprio = pending ? prioritySelect(t.id, t.priority) : '<span class="pill">Locked</span>';
+          const actions = pending
+            ? '<button class="btn soft" onclick="window.__assignTask(\'' + t.id + '\')">Assign</button> <button class="btn primary" onclick="window.__setPriority(\'' + t.id + '\')">Set Priority</button>'
+            : '<span class="pill">No edits</span>';
+
+          return '<tr>' +
+            '<td><b>' + esc(t.product_name || t.name) + '</b><div class="note">' + esc(t.id) + ' | Qty ' + Number(t.quantity || 1) + '</div></td>' +
+            '<td>' + esc(t.customer_name || 'N/A') + '<div class="note">' + esc(t.customer_email || 'N/A') + '</div></td>' +
+            '<td><span class="status ' + statusClass(t.status) + '">' + esc(t.status) + '</span><div class="note">Progress ' + Number(t.progress || 0) + '%</div></td>' +
+            '<td><div>' + assign + '</div><div class="note">Current: ' + (t.worker_id ? ('Worker ' + t.worker_id) : 'Auto') + '</div></td>' +
+            '<td><div>' + reprio + '</div><div class="note">Now: ' + Number(t.priority || 0) + ' (' + esc(t.priority_name || '') + ')</div></td>' +
+            '<td>' + actions + '</td>' +
+          '</tr>';
+        }).join('');
+      }
+
+      function renderActivityLogs(tasks) {
+        if (!tasks || !tasks.length) {
+          activityLogsEl.innerHTML = '<div class="line-item">No backend activity yet.</div>';
+          return;
+        }
+
+        const events = [];
+
+        function pushEvent(at, kind, text) {
+          const timestamp = new Date(at || 0);
+          if (Number.isNaN(timestamp.getTime())) {
+            return;
+          }
+          events.push({ at: timestamp, kind: kind, text: text });
+        }
+
+        tasks.forEach(function (t) {
+          const itemName = t.product_name || t.name || 'Request';
+          const base = itemName + ' (' + t.id + ')';
+
+          pushEvent(t.created_at, 'Queued', 'Queued: ' + base + ' with priority ' + Number(t.priority || 0));
+
+          if (t.preferred_worker_id) {
+            const by = t.assigned_by ? (' by ' + t.assigned_by) : '';
+            pushEvent(t.created_at, 'Assigned', 'Pinned to Worker ' + t.preferred_worker_id + by + ': ' + base);
+          }
+
+          if (t.started_at) {
+            const workerInfo = t.worker_id ? ('Worker ' + t.worker_id) : 'worker';
+            pushEvent(t.started_at, 'Started', 'Started on ' + workerInfo + ': ' + base);
+          }
+
+          if (t.completed_at) {
+            if (t.status === 'Completed') {
+              pushEvent(t.completed_at, 'Completed', 'Completed: ' + base);
+            } else if (t.status === 'Failed') {
+              pushEvent(t.completed_at, 'Failed', 'Failed: ' + base + (t.error ? (' - ' + t.error) : ''));
+            }
+          }
+        });
+
+        events.sort(function (a, b) {
+          return b.at.getTime() - a.at.getTime();
+        });
+
+        activityLogsEl.innerHTML = events.slice(0, 30).map(function (e) {
+          return '<div class="line-item"><b>' + esc(e.kind) + '</b> - ' + esc(e.text) + '<div class="note">' + e.at.toLocaleString() + '</div></div>';
+        }).join('') || '<div class="line-item">No backend activity yet.</div>';
+      }
+
+      async function refresh() {
+        try {
+          const windowMinutes = Math.max(5, Math.min(180, Number(windowEl.value || 45)));
+          const reqs = await Promise.all([
+            api('/api/admin/stats'),
+            api('/api/admin/analytics?window_minutes=' + windowMinutes),
+            api('/api/admin/insights'),
+            api('/api/admin/workers'),
+            api('/api/admin/requests')
+          ]);
+
+          if (reqs.some(function (r) { return r.status === 401; })) {
+            logout();
+            return;
+          }
+
+          const stats = await reqs[0].json();
+          const analytics = await reqs[1].json();
+          const insights = await reqs[2].json();
+          const workersData = await reqs[3].json();
+          const tasks = await reqs[4].json();
+
+          analytics.totals = stats;
+          renderAnalytics(analytics);
+          renderWorkers(workersData);
+          renderRequests(tasks);
+          renderActivityLogs(tasks);
+
+          insightsEl.innerHTML = (insights.insights || []).map(function (line) {
+            return '<div class="line-item">' + esc(line) + '</div>';
+          }).join('') || '<div class="line-item">No insights available.</div>';
+        } catch (err) {
+          insightsEl.innerHTML = '<div class="line-item">' + esc(err.message || 'Refresh failed') + '</div>';
+        }
+      }
+
+      window.__assignTask = async function (taskId) {
+        const workerId = Number(document.getElementById('assign-' + taskId).value);
+        const res = await api('/api/admin/tasks/' + taskId + '/assign', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ worker_id: workerId })
+        });
+        const body = await res.json().catch(function () { return {}; });
+        if (!res.ok) {
+          alert(body.error || 'Assignment failed');
+          return;
+        }
+        refresh();
+      };
+
+      window.__setPriority = async function (taskId) {
+        const priority = Number(document.getElementById('prio-' + taskId).value);
+        const res = await api('/api/admin/tasks/' + taskId + '/priority', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ priority: priority })
+        });
+        const body = await res.json().catch(function () { return {}; });
+        if (!res.ok) {
+          alert(body.error || 'Priority update failed');
+          return;
+        }
+        refresh();
+      };
+
+      document.getElementById('pause').addEventListener('click', async function () {
+        await api('/api/admin/scheduler/pause', { method: 'POST' });
+        refresh();
+      });
+
+      document.getElementById('resume').addEventListener('click', async function () {
+        await api('/api/admin/scheduler/resume', { method: 'POST' });
+        refresh();
+      });
+
+      document.getElementById('refresh').addEventListener('click', refresh);
+      document.getElementById('logout').addEventListener('click', logout);
+
+      refresh();
+      poll = setInterval(refresh, 3500);
+    })();
+  </script>
+</body>
+</html>

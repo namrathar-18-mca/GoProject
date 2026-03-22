@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ShopGrid Commerce | Product</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header>
+    <div class="topbar">
+      <a class="brand" href="/shop.html">Shop<b>Grid</b> Commerce</a>
+      <div class="nav-links">
+        <a href="/shop.html" class="btn soft">Shop</a>
+        <a href="/cart.html" class="btn soft">Cart (<span id="cart-count">0</span>)</a>
+        <a href="/orders.html" class="btn soft">Orders</a>
+        <button class="btn soft" type="button" data-theme-toggle>Dark Theme</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <section id="product-root" class="panel"></section>
+
+    <section style="margin-top:12px;">
+      <h3 style="margin:0 0 10px;font-family:'Space Grotesk',sans-serif;">Related Products</h3>
+      <div id="related" class="grid product-grid"></div>
+    </section>
+  </main>
+
+  <script src="/app.js"></script>
+  <script>
+    (function () {
+      const user = Shop.requireUserPage();
+      Shop.blockAdminFromUserPages();
+      if (!user) return;
+
+      const cartCountEl = document.getElementById("cart-count");
+      const productRoot = document.getElementById("product-root");
+      const relatedEl = document.getElementById("related");
+      const params = new URLSearchParams(window.location.search);
+      const productId = Number(params.get("id") || 0);
+
+      function updateCartCount() {
+        cartCountEl.textContent = String(Shop.cartCount());
+      }
+
+      function renderProduct(product) {
+        const image = product.images && product.images.length ? product.images[0] : product.thumbnail;
+        productRoot.innerHTML = `
+          <div class="two-col">
+            <div class="panel" style="padding:10px;background:#f8f6f2;">
+              <div style="height:280px;display:grid;place-items:center;">
+                <img src="${image}" alt="${product.title}" style="max-width:100%;max-height:100%;object-fit:contain;">
+              </div>
+            </div>
+            <div class="panel" style="padding:14px;">
+              <span class="badge">${product.category}</span>
+              <h1 style="margin:8px 0 4px;font-family:'Space Grotesk',sans-serif;">${product.title}</h1>
+              <div class="meta"><span>${product.brand}</span><span>${Number(product.rating).toFixed(1)}★ rating</span></div>
+              <p style="line-height:1.45;color:#5f6b7d;">${product.description}</p>
+              <div class="price">${Shop.toCurrency(product.price)}</div>
+              <p class="note">Stock: ${product.stock} | Discount: ${Number(product.discountPercentage).toFixed(1)}%</p>
+              <div class="row" style="margin-top:8px;">
+                <input id="qty" class="qty" type="number" min="1" value="1">
+                <button id="add-to-cart" class="btn primary">Add to Cart</button>
+                <a class="btn soft" href="/shop.html">Back to Shop</a>
+              </div>
+            </div>
+          </div>
+        `;
+
+        const addBtn = document.getElementById("add-to-cart");
+        const qtyEl = document.getElementById("qty");
+        addBtn.addEventListener("click", function () {
+          Shop.addToCart(product.id, Number(qtyEl.value || 1));
+          updateCartCount();
+          addBtn.textContent = "Added";
+          setTimeout(function () { addBtn.textContent = "Add to Cart"; }, 700);
+        });
+      }
+
+      function renderRelated(product) {
+        const related = Shop.getCachedProducts()
+          .filter((p) => p.category === product.category && p.id !== product.id)
+          .slice(0, 8);
+
+        if (!related.length) {
+          relatedEl.innerHTML = `<div class="empty">No related products available.</div>`;
+          return;
+        }
+
+        relatedEl.innerHTML = related.map((p) => `
+          <article class="product-card">
+            <div class="product-img"><img src="${p.thumbnail}" alt="${p.title}" loading="lazy"></div>
+            <div class="product-body">
+              <span class="badge">${p.category}</span>
+              <div class="title">${p.title}</div>
+              <div class="meta"><span>${p.brand}</span><span>${Number(p.rating).toFixed(1)}★</span></div>
+              <div class="price">${Shop.toCurrency(p.price)}</div>
+              <div class="row">
+                <a class="btn soft" href="/product.html?id=${p.id}">View</a>
+                <button class="btn primary add-related" data-id="${p.id}">Add</button>
+              </div>
+            </div>
+          </article>
+        `).join("");
+
+        document.querySelectorAll(".add-related").forEach((btn) => {
+          btn.addEventListener("click", function () {
+            Shop.addToCart(Number(btn.dataset.id), 1);
+            updateCartCount();
+            btn.textContent = "Added";
+            setTimeout(function () { btn.textContent = "Add"; }, 700);
+          });
+        });
+      }
+
+      updateCartCount();
+
+      Shop.fetchProducts()
+        .then(function () {
+          const product = Shop.getProductById(productId);
+          if (!product) {
+            productRoot.innerHTML = `<div class="empty">Product not found. <a href="/shop.html">Go back to shop</a>.</div>`;
+            relatedEl.innerHTML = "";
+            return;
+          }
+          renderProduct(product);
+          renderRelated(product);
+        })
+        .catch(function (err) {
+          productRoot.innerHTML = `<div class="empty">${err.message || "Failed to load product"}</div>`;
+        });
+    })();
+  </script>
+</body>
+</html>
